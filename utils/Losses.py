@@ -44,7 +44,10 @@ class FCLoss:
     Gt = G.transpose(1,2)
     temp = self.eps * self.eye6
     temp = torch.matmul(G, Gt) - temp
-    eigval = torch.symeig(temp.cpu(), eigenvectors=True)[0].to(self.device)
+    if hasattr(torch.linalg, "eigvalsh"):
+      eigval = torch.linalg.eigvalsh(temp)
+    else:
+      eigval = torch.symeig(temp, eigenvectors=True)[0]
     rnev = self.relu(-eigval)
     result = torch.sum(rnev * rnev, 1)
     return result
@@ -107,4 +110,3 @@ if __name__ == "__main__":
     grad = torch.autograd.grad(l8b, f)[0]
     f = f - grad * 0.1
     f = f / torch.norm(f, dim=-1, keepdim=True)
-

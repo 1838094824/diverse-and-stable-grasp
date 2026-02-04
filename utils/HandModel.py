@@ -11,19 +11,23 @@ class HandModel:
     n_handcode=6, root_rot_mode='ortho6d', robust_rot=False, flat_hand_mean=False,
     mano_path='data/mano', n_contact=3, scale=120):
 
+    # 主要超参与设备
     self.scale = scale
     self.n_contact = n_contact
     self.device = torch.device('cuda')
     device = self.device
 
+    # 初始化 MANO 手模型层
     if n_handcode == 45:
       self.layer = ManoLayer(root_rot_mode=root_rot_mode, robust_rot=robust_rot, mano_root=mano_path, use_pca=False).to(device)
     else:
       self.layer = ManoLayer(ncomps=n_handcode, root_rot_mode=root_rot_mode, robust_rot=robust_rot, mano_root=mano_path, flat_hand_mean=flat_hand_mean).to(device)
+    # 组合编码长度：手势参数 + 平移 + 旋转
     self.code_length = n_handcode + 6
     if root_rot_mode != 'axisang':
       self.code_length += 3
 
+    # 网格拓扑与顶点-面索引矩阵（用于法向量聚合）
     self.faces = self.layer.th_faces.detach().cpu().numpy()
     self.num_points = 778
     self.verts_eye = torch.tensor(np.eye(self.num_points)).float().to(device)
@@ -32,30 +36,48 @@ class HandModel:
     self.n3_mat = self.verts_eye[self.faces[:,2]]   # F x V
     self.fv_total = self.n1_mat.sum(0) + self.n2_mat.sum(0) + self.n3_mat.sum(0) # V
 
+    # 面内稠密采样权重（用于生成密集顶点）
     dense_verts_mult = np.stack(np.meshgrid(
       np.linspace(0, 1, 7), np.linspace(0, 1, 7)), axis=-1).reshape([-1,2])
     self.dense_verts_r1 = torch.from_numpy(np.sqrt(dense_verts_mult[:,0])).float().reshape([1, 1, -1, 1]).to(device)
     self.dense_verts_r2 = torch.from_numpy(dense_verts_mult[:,1]).float().reshape([1, 1, -1, 1]).to(device)
     
+    # 手势先验统计量（均值与方差）
     self.z_mean, self.z_std = torch.load(os.path.join(mano_path, 'pose_distrib.pt'))
     self.z_mean = self.z_mean.unsqueeze(0)
     self.z_std = self.z_std.unsqueeze(0)
 
+    # 指尖索引
     self.num_fingertips = 5
     self.fingertip_indices = torch.from_numpy(np.array([763, 350, 462, 573, 690])).cuda().long()
 
   def prior(self, z):
+    # 计算手势先验损失（是否使用统计先验）
     if self.code_length == 54:
       return torch.norm((z[:,9:] - self.z_mean) / self.z_std, dim=-1)
     else:
       return torch.norm(z[:,9:], dim=-1)
 
   def get_vertices(self, hand_code):
+    # 从手势编码得到 MANO 网格顶点
     hand_trans = hand_code[:,:3]
     hand_theta = hand_code[:,3:]
     return self.layer(hand_theta)[0] / self.scale + hand_trans.unsqueeze(1)
 
+  def sample_contact_indices(self, batch_size, n_contact):
+    # MANO 默认随机采样 n_contact 个点
+    return torch.randint(0, self.num_points, [batch_size, n_contact], device=self.device, dtype=torch.long)
+
+  def sample_contact_updates(self, contact_point_indices):
+    # MANO 更新阶段仍随机选点
+    if isinstance(contact_point_indices, torch.Tensor):
+      batch_size = contact_point_indices.shape[0]
+    else:
+      batch_size = int(contact_point_indices)
+    return torch.randint(0, self.num_points, [batch_size], device=self.device, dtype=torch.long)
+
   def get_vertices_dense(self, hand_code, verts=None):
+    # 在每个面内插值生成稠密顶点
     if verts is None:
       verts = self.get_vertices(hand_code)    # B x V x 3
     face_verts = verts[:, self.faces]       # B x F x 3 x 3
@@ -66,6 +88,7 @@ class HandModel:
     return dense_verts.reshape(verts.shape[0], -1, 3)
    
   def get_surface_normals(self, z=None, verts=None):
+    # 计算每个顶点的法向量
     if verts is None:
       if z is None:
         raise ValueError

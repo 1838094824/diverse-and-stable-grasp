@@ -27,3 +27,42 @@ def plot_contact_points(pts, grad):
     grad = grad / np.linalg.norm(grad, axis=-1, keepdims=True)
     return go.Cone(x=pts[:,0], y=pts[:,1], z=pts[:,2], u=-grad[:,0], v=-grad[:,1], w=-grad[:,2], anchor='tip',
                             colorscale=[(0,'lightpink'), (1,'lightpink')], sizemode='absolute', sizeref=0.2, opacity=0.5)
+
+
+def _colors_to_plotly(colors):
+    colors = np.asarray(colors)
+    if colors.ndim == 1:
+        return colors
+    if colors.shape[1] == 3:
+        return [f"rgb({c[0]}, {c[1]}, {c[2]})" for c in colors]
+    if colors.shape[1] == 4:
+        return [f"rgba({c[0]}, {c[1]}, {c[2]}, {c[3]})" for c in colors]
+    return colors
+
+
+def plot_point_cloud(points, colors=None, size=2):
+    if colors is not None:
+        colors = _colors_to_plotly(colors)
+    return go.Scatter3d(
+        x=points[:, 0],
+        y=points[:, 1],
+        z=points[:, 2],
+        mode='markers',
+        marker=dict(size=size, color=colors if colors is not None else 'lightpink'),
+    )
+
+
+def plot_point_normals(points, normals, scale=0.01):
+    return go.Cone(
+        x=points[:, 0],
+        y=points[:, 1],
+        z=points[:, 2],
+        u=normals[:, 0],
+        v=normals[:, 1],
+        w=normals[:, 2],
+        anchor='tail',
+        sizemode='absolute',
+        sizeref=scale,
+        colorscale=[(0, 'lightpink'), (1, 'lightpink')],
+        opacity=0.5,
+    )
